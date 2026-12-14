@@ -2216,5 +2216,51 @@ window.__eew = {onData: onData, hide: hideEew};
 })();
 </script>
 
+<!-- ===== 自動更新（全アプリ共通）：新しい版が出たら自動で読み直す ＋ 管理者画面の「すべての端末を今すぐ更新」 ===== -->
+<style>
+#auBar{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:99980;background:#1565c0;color:#fff;border-radius:999px;padding:6px 8px 6px 16px;font:bold 14px/1.4 "Meiryo","Hiragino Sans",sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.3);display:flex;align-items:center;gap:10px;max-width:94vw}
+#auBar[hidden]{display:none}
+#auBar button{border:0;border-radius:999px;background:#fff;color:#1565c0;font:bold 13px "Meiryo",sans-serif;padding:6px 12px;cursor:pointer;white-space:nowrap}
+#auBar small{font-weight:normal;opacity:.85}
+</style>
+<div id="auBar" hidden><span>🔄 新しい版があります <small id="auMsg">手を止めると自動で更新します</small></span><button type="button" id="auGo">今すぐ更新</button></div>
+<script>
+(function(){
+"use strict";
+var CHECK=5*60*1000, FORCE=2*60*1000, IDLE=30000;          // 新しい版：5分ごと ／ 一斉更新：2分ごと ／ 手が止まって30秒で更新
+var APPK=(location.pathname.split("/").filter(Boolean)[0]||"top");
+var LSK="au:seen:"+APPK, last=Date.now(), want=false, waitT=null, hasSW=false, had=false;
+function ls(k,v){ try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v); }catch(e){ return null; } }
+["pointerdown","keydown","input","touchstart"].forEach(function(e){ addEventListener(e,function(){ last=Date.now(); },true); });
+// 入力中（文字を打っている・選んでいる・画面が開いている）は待つ
+function busy(){ var a=document.activeElement; if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.type!=="button"&&a.type!=="checkbox"&&a.type!=="radio") return true;
+  if(document.querySelector("dialog[open]")) return true; if(document.hidden) return false; return Date.now()-last<IDLE; }
+function reloadNow(){ try{ sessionStorage.setItem("au:did","1"); }catch(e){} location.reload(); }
+function want2(msg){ if(want) return; want=true; var b=document.getElementById("auBar"); if(b){ b.hidden=false; if(msg) document.getElementById("auMsg").textContent=msg; }
+  (function loop(){ if(!busy()) return reloadNow(); waitT=setTimeout(loop,5000); })(); }
+document.getElementById("auGo").onclick=reloadNow;
+// 1. 新しい版：Service Worker のあるアプリは sw.js の更新、ないアプリ（管理者画面・4M）は画面のファイルの中身で見る
+var sig0=null;
+function sigOf(t){ var h=0,i; for(i=0;i<t.length;i++){ h=(h*31+t.charCodeAt(i))|0; } return h+":"+t.length; }
+function checkFile(){ if(hasSW) return; fetch(location.pathname,{cache:"no-store"}).then(function(r){ return r.ok?r.text():null; }).then(function(t){ if(!t) return; var s=sigOf(t); if(sig0===null) sig0=s; else if(s!==sig0) want2(); }).catch(function(){}); }
+function checkSW(){ if(!hasSW) return; navigator.serviceWorker.getRegistration().then(function(r){ if(r) r.update().catch(function(){}); }).catch(function(){}); }
+if("serviceWorker" in navigator&&navigator.serviceWorker.controller){ hasSW=true; had=true;
+  navigator.serviceWorker.addEventListener("controllerchange",function(){ if(had) want2(); }); }
+else if("serviceWorker" in navigator){ navigator.serviceWorker.getRegistration().then(function(r){ if(r){ hasSW=true; navigator.serviceWorker.addEventListener("controllerchange",function(){ if(had) want2(); }); setTimeout(function(){ had=!!navigator.serviceWorker.controller; },3000); } else checkFile(); }).catch(checkFile); }
+else checkFile();
+setInterval(function(){ if(!document.hidden){ checkSW(); checkFile(); } },CHECK);
+// 2. 管理者画面の「すべての端末を今すぐ更新」（検査日報のスプレッドシート _global / forceupd に時刻が入る）
+var fcfg=null;
+function forceCfg(){ if(fcfg) return Promise.resolve(fcfg); return fetch("/kensa-nippo/config.js",{cache:"no-store"}).then(function(r){ return r.text(); }).then(function(t){ var w={}; new Function("window",t)(w); var c=w.SUNA_CONFIG||{}; if(!c.syncUrl) throw 0; fcfg=c; return c; }); }
+function checkForce(){ if(document.hidden||want) return; forceCfg().then(function(c){ var u=c.syncUrl+(c.syncUrl.indexOf("?")>=0?"&":"?")+"action=load&token="+encodeURIComponent(c.token||"")+"&date=_global&equip=forceupd";
+    return fetch(u,{redirect:"follow"}).then(function(r){ return r.json(); }); }).then(function(j){ var it=(j&&j.items||[]).filter(function(x){ return x.type==="forceupd"&&x.raw; })[0], at=it?(+it.raw.at||0):0, seen=+(ls(LSK)||0);
+    if(!seen){ ls(LSK,String(Math.max(at,Date.now()))); return; }   // はじめて：いまの分はもう新しいので、次から
+    if(at>seen){ ls(LSK,String(at)); checkSW(); want2("管理者から更新の合図がありました"); } }).catch(function(){}); }
+setTimeout(checkForce,15000); setInterval(checkForce,FORCE);
+document.addEventListener("visibilitychange",function(){ if(!document.hidden){ checkSW(); checkFile(); checkForce(); if(want&&!busy()) reloadNow(); } });
+try{ if(sessionStorage.getItem("au:did")){ sessionStorage.removeItem("au:did"); ls(LSK,String(Date.now())); } }catch(e){}
+window.__auForceSeen=function(at){ ls(LSK,String(at)); };   // 管理者画面で押したときは、その画面は読み直さない
+})();
+</script>
 </body>
 </html>
