@@ -964,12 +964,13 @@ const sysDate=d=>String(d||"").replace(/-/g,"/");
 
 // v21：生産管理システムに取り込む CSV（1行＝勤務・品番。7:00〜20:00 が1勤、20:00〜7:00 が2勤。テスト品は入れない）
 function shiftOf(r){ const m=/^(\d{1,2}):(\d{2})/.exec(r.st||r.en||""); if(!m) return 1; const t=(+m[1])*60+(+m[2]); return (t>=420&&t<1200)?1:2; }
-function csvRows(){ const out=[["生産日","勤務","作業者","号機コード","号機","品番コード","品番","品名","客先コード","生産個数","作業者","コメント"]];
+// v39：生産管理システムの「造型作業日報」の形（日付・勤務・作業者・号機・品ｺｰﾄﾞ・品番・品名・客先コード・生産数・作業者・コメント）。品名は生産管理の品名（なければアプリの品名）
+function csvRows(){ const out=[["日付","勤務","作業者","号機","品ｺｰﾄﾞ","品番","品名","客先コード","生産数","作業者","コメント"]];
   const G=new Map(), eqNo=(String(state.equip).match(/\d+/)||[""])[0];
   state.rows.forEach(r=>{ if(!rowHas(r)) return; const sh=shiftOf(r); liveItems(r).forEach(it=>{ if(!it.hin||it.test) return; const q=qtyOf(r,it); const k=sh+"|"+it.hin;
       const g=G.get(k)||(G.set(k,{sh,hin:it.hin,name:it.name||"",q:0,w:[]}),G.get(k)); g.q+=q||0; SysM.names(r.worker).forEach(n=>{ if(!g.w.includes(n)) g.w.push(n); }); }); });
   [...G.values()].sort((a,b)=>a.sh-b.sh).forEach(g=>{ const s=SysM.hin(g.hin)||{}; const ws=g.w.map(n=>SysM.emp(n)).filter(Boolean);
-    out.push([sysDate(state.date),g.sh,4,eqNo,state.equip,s.code||"",s.hin||g.hin,g.name,s.cust||"",Math.round(g.q),[...new Set(ws)].join("."),""]); });
+    out.push([sysDate(state.date),g.sh,4,eqNo,s.code||"",s.hin||g.hin,s.name||g.name,s.cust||"",Math.round(g.q),[...new Set(ws)].join("."),""]); });
   return out; }
 function dataRows(){
   const out=[DATA_HEAD];
@@ -1408,6 +1409,13 @@ var PY=(function(){
   // ---- 画面 ----
   function ensureUI(){ if($("pyOv")) return;
     const st=document.createElement("style"); st.textContent=`.pybtn{margin-top:6px;min-height:38px;border-radius:8px;border:1px solid #1d4e5c;background:#fff;color:#1d4e5c;font-weight:bold;font-size:14px;width:100%}
+#pyOv .pyscr{overflow:auto;max-height:calc(100vh - 150px);max-height:calc(100dvh - 150px);-webkit-overflow-scrolling:touch;border:1px solid #b2dfdb;border-radius:8px}
+#pyOv .pyscr table{border-collapse:separate;border-spacing:0}
+#pyOv .pyscr thead th{position:sticky;top:0;z-index:3;box-shadow:0 2px 0 #80cbc4}
+#pyOv .pyscr td:first-child{position:sticky;left:0;z-index:2;box-shadow:2px 0 0 #b2dfdb}
+#pyOv .pyscr thead th:first-child{left:0;z-index:4}
+#pyOv .pyscr tr.sum td{position:sticky;bottom:0;z-index:2}
+#pyOv .pyscr tr.sum td:first-child{z-index:3}
 #pyOv{position:fixed;inset:0;background:#eef1f6;z-index:9999;display:none;flex-direction:column;font-family:Meiryo,"Hiragino Sans",sans-serif;color:#1d2330}#pyOv.on{display:flex}
 #pyOv .ph{background:#1d4e5c;color:#fff;padding:8px 16px;display:flex;align-items:center;gap:10px}#pyOv .ph b{font-size:19px}#pyOv .ph .sp{flex:1}
 #pyOv .ph button{min-height:40px;border-radius:8px;border:1px solid #fff;background:transparent;color:#fff;font-weight:bold;padding:0 14px;font-size:15px}
@@ -1442,13 +1450,13 @@ var PY=(function(){
       B.innerHTML=`<div class="pc"><div class="tiles"><div class="tile"><div class="l">実際の歩留まり（出湯量から）</div><div class="v">${act&&act.pct!=null?act.pct.toFixed(1)+" %":"－"}</div><div class="s">${act?`生産 ${fmtT(act.prod)} t ÷ 溶解 ${fmtT(act.melt)} t`:"溶解日報を読み込めていません"}</div></div>`+
         `<div class="tile"><div class="l">製品の組み合わせから計算した歩留まり</div><div class="v">${th!=null?f1(th)+" %":"－"}</div><div class="s">鋳込み重量 × 枠数 の合計 ${used?fmtT(used)+" t":"－"}${nEst?`（推定 ${nEst} 品番を含む）`:""}</div></div>`+
         `<div class="tile"><div class="l">差（実際 − 計算）</div><div class="v ${act&&act.pct!=null&&th!=null?(act.pct-th>=0?"hi":"lo"):""}">${act&&act.pct!=null&&th!=null?(act.pct-th>=0?"+":"")+f1(act.pct-th)+" pt":"－"}</div><div class="s">マイナスが大きい日は、湯の余り・捨て湯・入力もれが多い可能性</div></div></div>`+
-        `<div style="overflow-x:auto"><table><thead><tr><th>金型（品番）</th><th>号機</th><th>枠数（注湯）</th><th>製品重量/枠</th><th>鋳込み重量/枠</th><th>製品重量</th><th>使った湯（計算）</th><th>歩留まり</th><th></th></tr></thead><tbody>`+
+        `<div class="pyscr"><table><thead><tr><th>金型（品番）</th><th>号機</th><th>枠数（注湯）</th><th>製品重量/枠</th><th>鋳込み重量/枠</th><th>製品重量</th><th>使った湯（計算）</th><th>歩留まり</th><th></th></tr></thead><tbody>`+
         (G.length?G.map(o=>`<tr class="${o.w&&o.w.src==="set"?"done":""}"><td class="hk"><b>${esc(o.key)}</b>${o.w&&o.w.src==="set"?'<span class="dn">測定済み</span>':""}</td><td>${esc([...o.eq].join("・"))}</td><td class="n">${f0(o.fr)}</td><td class="n">${o.per!=null?f1(o.per)+" kg":"－"}</td><td class="n pwc" data-pwk="${esc(o.key)}" title="タップして測定した鋳込み重量を入れる">${o.w?f1(o.w.w)+" kg"+(o.w.src==="set"?'<span class="set">設定</span>':`<span class="est">推定${o.w.days?"・"+o.w.days+"日分":""}</span>`):'<span class="sub">未設定</span>'}<span class="pen">✎</span></td><td class="n">${f0(o.kg)} kg</td><td class="n">${o.used?f0(o.used)+" kg":"－"}</td><td class="n ${o.y!=null&&th!=null?(o.y>=th?"hi":"lo"):""}" style="font-size:17px">${o.y!=null?f1(o.y)+" %":"－"}</td><td><div class="bar"><i style="width:${o.y?Math.min(100,o.y):0}%"></i></div></td></tr>`).join(""):`<tr><td colspan="9" class="sub">この日の造型の記録がありません</td></tr>`)+
         `<tr class="sum"><td colspan="2">合計</td><td class="n">${f0(G.reduce((a,o)=>a+o.fr,0))}</td><td></td><td></td><td class="n">${f0(prod)} kg</td><td class="n">${used?f0(used)+" kg":"－"}</td><td class="n">${th!=null?f1(th)+" %":"－"}</td><td></td></tr></tbody></table></div>`+
         `<div class="sub" style="margin-top:8px">歩留まり ＝ 製品重量 ÷（枠数 × 鋳込み重量）。緑＝この日の計算の歩留まりより高い、赤＝低い。<br>鋳込み重量：<span class="set">設定</span>は「鋳込み重量の設定」で入れた値、<span class="est">推定</span>は過去${DAYS}日の「作った品番の枠数」と「溶解の出湯量」から求めた目安（日数が少ないほどずれやすい）。${nNo?`未設定 ${nNo} 品番は計算に入っていません。`:""}<br>2品番取りの金型は「A＋B」で1つとして計算します。<br><b>鋳込み重量の数字をタップすると、測定した値を入れられます（入れると自動で保存）。</b></div></div>`; bindPw(B); }
     else { const E=(EST&&EST.map)||{}, keys=[...new Set(Object.keys(E).concat(Object.keys(W.map||{})).concat(((DAYR&&DAYR.list)||[]).map(x=>x.key)))].sort((a,b)=>((E[b]||{}).days||0)-((E[a]||{}).days||0)||a.localeCompare(b));
       B.innerHTML=`<div class="pc"><div class="sub" style="margin-bottom:8px">品番（金型）ごとに、1枠に流す湯の重さ（製品＋湯道・堰・押湯）を kg で入れてください。入れた値が「推定」より優先されます。保存すると全部の iPad に反映されます。<br>推定：過去${DAYS}日のうち ${EST?EST.n:0} 日分のデータから計算（${EST?new Date(EST.at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):"－"}）　<button type="button" id="pyRe" style="min-height:34px">推定を計算し直す</button></div>`+
-        `<div style="overflow-x:auto"><table><thead><tr><th>金型（品番）</th><th>製品重量/枠</th><th>推定の鋳込み重量/枠</th><th>推定の歩留まり</th><th>使った日数</th><th>設定する鋳込み重量/枠（kg）</th><th>設定の歩留まり</th></tr></thead><tbody>`+
+        `<div class="pyscr"><table><thead><tr><th>金型（品番）</th><th>製品重量/枠</th><th>推定の鋳込み重量/枠</th><th>推定の歩留まり</th><th>使った日数</th><th>設定する鋳込み重量/枠（kg）</th><th>設定の歩留まり</th></tr></thead><tbody>`+
         keys.map(k=>{ const e=E[k], s=num((W.map||{})[k]), done=s!=null&&s>0; return `<tr data-pr="${esc(k)}" class="${done?"done":""}"><td class="hk"><b>${esc(k)}</b>${done?'<span class="dn">測定済み</span>':""}</td><td class="n">${e?f1(e.per)+" kg":(perOf(k)?f1(perOf(k))+" kg":"－")}</td><td class="n es">${done?"":(e?f1(e.w)+" kg":"－")}</td><td class="n es">${done?"":(e?f1(e.per/e.w*100)+" %":"－")}</td><td class="n">${e?e.days+" 日":"－"}</td><td><input inputmode="decimal" data-pk="${esc(k)}" data-per="${e?e.per:(perOf(k)||"")}" value="${s!=null?s:""}" placeholder="${e?f1(e.w):""}"></td><td class="n" data-py="${esc(k)}">${s&&(e||perOf(k))?f1((e?e.per:perOf(k))/s*100)+" %":""}</td></tr>`; }).join("")+
         `</tbody></table></div><div style="margin-top:10px;display:flex;gap:10px;align-items:center"><button type="button" id="pySave" style="min-height:48px;padding:0 24px;border-radius:10px;border:0;background:#1d4e5c;color:#fff;font-weight:bold;font-size:17px">保存（全部の iPad に反映）</button><span class="sub" id="pyMsg"></span></div></div>`;
       $("pyRe").onclick=async()=>{ busy=true; B.innerHTML=`<div class="pc">推定を計算しています…</div>`; try{ await estimate(true); }catch(e){} busy=false; render(); };
@@ -1541,7 +1549,9 @@ var PY=(function(){
 #hsOv tr.run td{background:#e8eef0;font-weight:bold;border-top:3px solid #1d4e5c}
 #hsOv .pz{display:inline-block;color:#fff;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:bold;white-space:nowrap}
 #hsOv .src{font-size:11px;color:#4e342e;border:1px solid #a1887f;border-radius:5px;padding:0 4px;white-space:nowrap}
-#hsOv.inline{position:static;display:flex;z-index:auto;min-height:75vh}
+#hsOv.inline{position:static;display:none;z-index:auto;min-height:75vh}
+#hsOv.inline.on{display:flex}
+#hsPage[hidden] #hsOv{display:none!important}
 #hsOv.inline .hh{display:none}#hsOv.inline .hb{overflow:visible}
 .hsbtn{background:#ffd54f!important;color:#3a2a00!important;border-color:#ffd54f!important;font-weight:bold}
 @media (max-width:700px){ #hsOv .q1{grid-template-columns:1fr} #hsOv .tabs button{font-size:14px;min-height:52px} #hsOv .tabs button .n{top:2px;right:4px} }
@@ -1591,7 +1601,7 @@ const num=v=>{ if(v===""||v==null) return null; const n=parseFloat(String(v).rep
 const norm=h=>String(h||"").normalize("NFKC").toUpperCase().replace(/[\s　]/g,"").replace(/^RD0*(\d)/,"RD$1");
 const lotDate=l=>{ const m=/(\d{2})-(\d{1,2})-(\d{1,2})/.exec(l||""); return m?`20${m[1]}-${pad(m[2])}-${pad(m[3])}`:""; };
 const lotOf=d=>`C${d.slice(2,4)}-${+d.slice(5,7)}-${+d.slice(8)}`;
-let tab=ME, sortK={z:["d",-1],c:["d",-1],s:["d",-1],k:["d",-1],m:["d",-1]}, DATA={z:[],c:[],s:[],k:[]}, EVS=[], H4=[], FIX={}, busy=false, seq=0;
+let tab=ME, sortK={z:["d",-1],c:["d",-1],s:["d",-1],k:["d",-1],m:["d",-1]}, DATA={z:[],c:[],s:[],k:[]}, HAI=[], EVS=[], H4=[], FIX={}, busy=false, seq=0;
 const CFG={}, MON={};   // 設定と、読みこんだ月の日報（工程|月 → [{date,equip,items}]）
 async function cfgOf(p){ if(CFG[p]!==undefined) return CFG[p]; try{ const t=await (await fetch(P[p].path+"config.js",{cache:"no-store"})).text(); const w={}; new Function("window",t)(w); const c=w.SUNA_CONFIG||w.HENKA_CONFIG||{}; CFG[p]=c.syncUrl?c:null; }catch(e){ CFG[p]=null; } return CFG[p]; }
 async function getJ(c,params){ const u=c.syncUrl+(c.syncUrl.includes("?")?"&":"?")+new URLSearchParams(Object.assign({token:c.token||""},params)); const j=await (await fetch(u,{redirect:"follow"})).json(); if(!j.ok) throw new Error(j.error||"error"); return j; }
@@ -1615,17 +1625,20 @@ function parse(p,days){ const out=[];
         const L=r.lot2?[[r.lot1||r.lot,num(r.t1)||0,r.d1||{}],[r.lot2,num(r.t2)||0,r.d2||{}]]:[[r.lot1||r.lot,num(r.total)||0,r.d||{}]];
         L.forEach(([l,g,dd])=>{ const ng=ngOf(dd), ok=r.bari?0:g; out.push({d,eq,no:+it.ref+1,hin:r.hin,t:(r.st||"")+(r.en?"〜"+r.en:"〜"),ts:r.st||"",lot:l||"",ok,ng,rate:ok+ng?ng/(ok+ng)*100:0,det:det(dd),bari:!!r.bari}); }); }); });
   return out; }
+// ショット日報の「廃却記録」
+function haiOf(days){ const out=[]; days.forEach(x=>{ (Array.isArray(x.items)?x.items:[]).forEach(it=>{ if(it.type!=="hai") return; const h=it.raw||{}; if(h.del||!h.hin) return;
+  out.push({d:x.date,eq:x.equip,hin:h.hin,name:h.name||"",lot:h.lot||"",n:num(h.n)||0,why:h.why||"",memo:h.memo||"",w:h.person||"",t:h.t||""}); }); }); return out; }
 function months(f,t){ const a=f?new Date(f+"T00:00"):new Date(new Date().getFullYear(),new Date().getMonth()-5,1), b=t?new Date(t+"T00:00"):new Date(), L=[];
   for(let d=new Date(a.getFullYear(),a.getMonth(),1);d<=b&&L.length<13;d.setMonth(d.getMonth()+1)) L.push(`${d.getFullYear()}-${pad(d.getMonth()+1)}`); return L; }
 async function search(){ const h=norm($("hsHin").value); if(h.length<3){ render(); return; } const my=++seq, M=months($("hsFrom").value,$("hsTo").value), cm=ymd(new Date()).slice(0,7);
   const ks=["z","c","s","k"], tot=ks.length*M.length; let done=0; busy=true;
   const prog=()=>{ if(my===seq) $("hsPanel").innerHTML=`<div class="empty">日報を読みこんでいます… ${done} / ${tot}<div class="prog"><i style="width:${Math.round(done/tot*100)}%"></i></div><span class="sub">はじめて読む月は少し時間がかかります（2回目からは速くなります）</span></div>`; };
-  prog(); const R={z:[],c:[],s:[],k:[]}, EV=[], HH=[]; let F={};
-  await Promise.all([...ks.map(async p=>{ for(const m of M){ try{ const days=await month(p,m,m===cm); R[p].push(...parse(p,days)); if(p==="z"||p==="c") EV.push(...evOf(p,days)); }catch(e){} done++; prog(); } }),
+  prog(); const R={z:[],c:[],s:[],k:[]}, EV=[], HH=[], HA=[]; let F={};
+  await Promise.all([...ks.map(async p=>{ for(const m of M){ try{ const days=await month(p,m,m===cm); R[p].push(...parse(p,days)); if(p==="z"||p==="c") EV.push(...evOf(p,days)); if(p==="s") HA.push(...haiOf(days)); }catch(e){} done++; prog(); } }),
     ...["y","u"].map(async p=>{ for(const m of M){ try{ EV.push(...evOf(p,await month(p,m,m===cm))); }catch(e){} } }),
     (async()=>{ for(const m of M){ try{ HH.push(...await h4Month(m,m===cm)); }catch(e){} } })(),
     (async()=>{ F=await fixLoad(); })()]);
-  if(my!==seq) return; busy=false; DATA=R; EVS=EV; H4=HH; FIX=F; addHins(R); whoList(); render(); }
+  if(my!==seq) return; busy=false; DATA=R; HAI=HA; EVS=EV; H4=HH; FIX=F; addHins(R); whoList(); render(); }
 // ---- 4M・異常変化点（各工程の日報の「異常・変化点」と、異常・4M変化点管理表）----
 const M4K=["人","設備","材料","方法","その他"];
 const M4_FIX=[[/【機械故障】|機械故障/,"設備"],[/原材料の規格外|銑鉄\s*0\s*kg/,"材料"],[/製造条件/,"方法"]];
@@ -1655,7 +1668,7 @@ function m4Runs(Z){ const out=[]; const moved=new Set(H4.map(r=>r.src).filter(Bo
 function filtered(){ const h=norm($("hsHin").value), f=$("hsFrom").value, t=$("hsTo").value, lot=$("hsLot").value.trim().toUpperCase(), who=$("hsWho").value;
   const ok=x=>h.length>=3&&norm(x.hin).includes(h)&&(!f||x.d>=f)&&(!t||x.d<=t), okW=(x,p)=>!who||p!==(tab==="m"?"z":tab)||x.eq===who;
   const lz=x=>!lot||lotOf(x.d).toUpperCase().includes(lot), ll=x=>!lot||String(x.lot).toUpperCase().includes(lot);
-  return {z:DATA.z.filter(x=>ok(x)&&okW(x,"z")&&lz(x)),c:DATA.c.filter(x=>ok(x)&&okW(x,"c")&&lz(x)),s:DATA.s.filter(x=>ok(x)&&okW(x,"s")&&ll(x)),k:DATA.k.filter(x=>ok(x)&&okW(x,"k")&&ll(x))}; }
+  return {z:DATA.z.filter(x=>ok(x)&&okW(x,"z")&&lz(x)),c:DATA.c.filter(x=>ok(x)&&okW(x,"c")&&lz(x)),s:DATA.s.filter(x=>ok(x)&&okW(x,"s")&&ll(x)),k:DATA.k.filter(x=>ok(x)&&okW(x,"k")&&ll(x)),h:HAI.filter(x=>ok(x)&&ll(x))}; }
 function whoList(){ const v=$("hsWho").value, h=norm($("hsHin").value), all=[...new Set(DATA[tab==="m"?"z":tab].filter(x=>!h||norm(x.hin).includes(h)).map(x=>x.eq))].sort();
   $("hsWho").innerHTML=`<option value="">すべて</option>`+all.map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join(""); if(!all.includes(v)) $("hsWho").value=""; }
 function sortL(L,p){ const [k,dir]=sortK[p]; return [...L].sort((a,b)=>{ const x=a[k],y=b[k]; const c=(typeof x==="number"||typeof y==="number")?((x??-1e9)-(y??-1e9)):String(x??"").localeCompare(String(y??""));
@@ -1679,18 +1692,29 @@ function render(){ const P0=$("hsPanel"); document.querySelectorAll("#hsTabs but
       `<div class="tw"><table><thead><tr>${th("c","d","日付・ロット")}${th("c","eq","号機")}${th("c","ch","チャージ")}${th("c","ts","時刻")}${th("c","hin","品番")}${th("c","temp","注湯温度（℃）")}<th>規格（℃）</th>${th("c","j","判定")}${th("c","re","再測定（℃）")}${th("c","w","作業者")}<th></th></tr></thead><tbody>`+
       L.map(x=>`<tr><td>${dl(x)} <span class="lot">${hl(lotOf(x.d))}</span></td><td>${esc(x.eq)}</td><td class="n">${x.ch}</td><td>${esc(x.t)}</td><td>${esc(x.hin)}</td><td class="n ${x.j==="×"?"ng":""}" style="font-size:17px"><b>${x.temp??""}</b></td><td class="sub" style="white-space:nowrap">${esc(x.spec)}</td><td style="text-align:center" class="${x.j==="×"?"ng":""}">${esc(x.j)}</td><td class="n">${x.re!=null?`${x.re}${x.fin&&x.fin!==x.j?`（${esc(x.fin)}）`:""}`:(x.j==="×"?'<span class="ng">なし</span>':"")}</td><td>${esc(x.w)}</td><td>${openBtn("c",x)}</td></tr>`).join("")+`</tbody></table></div>`; }
   else if(tab==="s"){ const tm=L.reduce((a,x)=>a+x.tm,0), re=L.filter(x=>x.t2).length, lots=new Set(L.map(x=>x.lot).filter(Boolean)).size;
-    h=`<div class="tiles"><div class="tile"><div class="l">ショット</div><div class="v">${L.length} 件</div><div class="s">${days} 日（${rng}）</div></div><div class="tile"><div class="l">投射時間の合計</div><div class="v">${f0(tm)} 分</div><div class="s">${tm>=60?`${Math.floor(tm/60)}時間${Math.round(tm%60)}分・`:""}1件平均 ${(tm/L.length).toFixed(1)} 分</div></div><div class="tile"><div class="l">再ショットあり</div><div class="v">${re} 件</div><div class="s">ロット数 ${lots}</div></div></div>`+
+    h=`<div class="tiles"><div class="tile"><div class="l">ショット</div><div class="v">${L.length} 件</div><div class="s">${days} 日（${rng}）</div></div><div class="tile"><div class="l">投射時間の合計</div><div class="v">${f0(tm)} 分</div><div class="s">${tm>=60?`${Math.floor(tm/60)}時間${Math.round(tm%60)}分・`:""}1件平均 ${(tm/L.length).toFixed(1)} 分</div></div><div class="tile"><div class="l">再ショットあり</div><div class="v">${re} 件</div><div class="s">ロット数 ${lots}</div></div><div class="tile"><div class="l">廃却</div><div class="v ${R.h.length?"ng":""}">${f0(R.h.reduce((a,x)=>a+x.n,0))} 個</div><div class="s">${R.h.length} 件</div></div></div>`+
       `<div class="tw"><table><thead><tr>${th("s","d","日付")}${th("s","eq","設備")}${th("s","hin","品番")}${th("s","ts","時刻")}${th("s","lot","ロット（造型日）")}${th("s","pal","パレット")}${th("s","t1","初（分）")}${th("s","t2","再（分）")}${th("s","t3","再々（分）")}${th("s","tm","投射時間 合計（分）")}${th("s","w","作業者")}<th></th></tr></thead><tbody>`+
       L.map(x=>`<tr><td>${dl(x)}</td><td>${esc(x.eq)}</td><td>${esc(x.hin)}</td><td>${esc(x.t)}</td><td>${x.lot?`<span class="lot">${hl(x.lot)}</span>${lotDate(x.lot)?` <span class="sub">造型 ${md(lotDate(x.lot))}</span>`:""}`:"－"}</td><td class="n">${esc(x.pal)}</td><td class="n">${x.t1||""}</td><td class="n">${x.t2||""}</td><td class="n">${x.t3||""}</td><td class="n"><b>${x.tm||""}</b></td><td>${esc(x.w)}</td><td>${openBtn("s",x)}</td></tr>`).join("")+
-      `<tr class="sum"><td colspan="6">合計（${L.length} 件）</td><td class="n">${f0(L.reduce((a,x)=>a+x.t1,0))}</td><td class="n">${L.reduce((a,x)=>a+x.t2,0)?f0(L.reduce((a,x)=>a+x.t2,0)):""}</td><td class="n">${L.reduce((a,x)=>a+x.t3,0)?f0(L.reduce((a,x)=>a+x.t3,0)):""}</td><td class="n">${f0(tm)}</td><td colspan="2"></td></tr></tbody></table></div>`; }
+      `<tr class="sum"><td colspan="6">合計（${L.length} 件）</td><td class="n">${f0(L.reduce((a,x)=>a+x.t1,0))}</td><td class="n">${L.reduce((a,x)=>a+x.t2,0)?f0(L.reduce((a,x)=>a+x.t2,0)):""}</td><td class="n">${L.reduce((a,x)=>a+x.t3,0)?f0(L.reduce((a,x)=>a+x.t3,0)):""}</td><td class="n">${f0(tm)}</td><td colspan="2"></td></tr></tbody></table></div>`+haiTbl(R.h); }
   else { const ok=L.reduce((a,x)=>a+x.ok,0), ng=L.reduce((a,x)=>a+x.ng,0), det={}; L.forEach(x=>String(x.det).split("・").forEach(s=>{ const m=/^(.*?)(\d+(?:\.\d+)?)$/.exec(s); if(m) det[m[1]]=(det[m[1]]||0)+(+m[2]); })); const top=Object.entries(det).sort((a,b)=>b[1]-a[1]);
     h=`<div class="tiles"><div class="tile"><div class="l">検査数（良品＋不良）</div><div class="v">${f0(ok+ng)} 個</div><div class="s">${L.length} 件・${days} 日（${rng}）</div></div><div class="tile"><div class="l">不良</div><div class="v ${ng?"ng":""}">${f0(ng)} 個</div><div class="s">不良率 ${ok+ng?(ng/(ok+ng)*100).toFixed(2):"0.00"}%</div></div><div class="tile"><div class="l">多い不良</div><div class="v" style="font-size:18px">${top.slice(0,2).map(([k,v])=>`${esc(k)} ${v}`).join("・")||"－"}</div></div></div>`+
       `<div class="tw"><table><thead><tr>${th("k","d","日付")}${th("k","eq","検査員")}${th("k","hin","品番")}${th("k","ts","時刻")}${th("k","lot","ロット（造型日）")}${th("k","ok","良品")}${th("k","ng","不良")}${th("k","rate","不良率")}<th>不良の内訳</th><th></th></tr></thead><tbody>`+
       L.map(x=>`<tr><td>${dl(x)}</td><td>${esc(x.eq)}</td><td>${esc(x.hin)}</td><td style="white-space:nowrap">${esc(x.t)}</td><td>${x.lot?`<span class="lot">${hl(x.lot)}</span>${lotDate(x.lot)?` <span class="sub">造型 ${md(lotDate(x.lot))}</span>`:""}`:"－"}</td><td class="n">${x.bari?'<span class="sub">バリ取り</span>':f0(x.ok)}</td><td class="n ${x.ng?"ng":""}">${x.ng||""}</td><td class="n">${x.ok+x.ng?x.rate.toFixed(2)+"%":""}</td><td class="sub">${esc(x.det)}</td><td>${openBtn("k",x)}</td></tr>`).join("")+
-      `<tr class="sum"><td colspan="5">合計（${L.length} 件）</td><td class="n">${f0(ok)}</td><td class="n">${f0(ng)}</td><td class="n">${ok+ng?(ng/(ok+ng)*100).toFixed(2):"0.00"}%</td><td colspan="2"></td></tr></tbody></table></div>`; }
+      `<tr class="sum"><td colspan="5">合計（${L.length} 件）</td><td class="n">${f0(ok)}</td><td class="n">${f0(ng)}</td><td class="n">${ok+ng?(ng/(ok+ng)*100).toFixed(2):"0.00"}%</td><td colspan="2"></td></tr></tbody></table></div>`+lotTbl(R); }
   P0.innerHTML=h;
   P0.querySelectorAll("th[data-s]").forEach(e=>e.onclick=()=>{ const s=sortK[tab], k=e.dataset.s; sortK[tab]=[k,s[0]===k?-s[1]:(k==="d"||k==="ts"?-1:1)]; render(); });
   bindOpen(P0); }
+function haiTbl(H){ if(!H.length) return `<div class="sub" style="margin-top:10px">この条件の廃却記録はありません</div>`; const tot=H.reduce((a,x)=>a+x.n,0), wy={}; H.forEach(x=>wy[x.why||"未入力"]=(wy[x.why||"未入力"]||0)+x.n);
+  return `<h4 style="margin:14px 0 6px;color:#b71c1c">🗑 廃却記録（合計 ${f0(tot)} 個：${Object.entries(wy).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(k)} ${v}`).join("・")}）</h4><div class="tw"><table><thead><tr><th>日付</th><th>設備</th><th>時刻</th><th>品番</th><th>ロット（造型日）</th><th>個数</th><th>理由</th><th>メモ</th><th>作業者</th></tr></thead><tbody>`+
+    [...H].sort((a,b)=>(b.d+b.t).localeCompare(a.d+a.t)).map(x=>`<tr><td><b>${md(x.d)}</b>(${wd(x.d)})</td><td>${esc(x.eq)}</td><td>${esc(x.t)}</td><td>${esc(x.hin)}</td><td>${x.lot?`<span class="lot">${hl(x.lot)}</span>${lotDate(x.lot)?` <span class="sub">造型 ${md(lotDate(x.lot))}</span>`:""}`:"－"}</td><td class="n ng">${x.n}</td><td>${esc(x.why)}</td><td class="sub">${esc(x.memo)}</td><td>${esc(x.w)}</td></tr>`).join("")+`</tbody></table></div>`; }
+// ロット（造型日）ごと：造型した数 − 検査した数（良品＋不良）− 廃却 ＝ 残り
+function lotTbl(R){ const by={}; const g=d=>by[d]||(by[d]={z:0,k:0,h:0,hin:new Set()});
+  R.k.forEach(x=>{ const d=lotDate(x.lot); if(!d) return; const o=g(d); o.k+=x.ok+x.ng; o.hin.add(x.hin); });
+  R.h.forEach(x=>{ const d=lotDate(x.lot); if(!d) return; const o=g(d); o.h+=x.n; o.hin.add(x.hin); });
+  const ds=Object.keys(by).sort().reverse(); if(!ds.length) return "";
+  const hq=norm($("hsHin").value); ds.forEach(d=>{ by[d].z=DATA.z.filter(x=>x.d===d&&norm(x.hin).includes(hq)).reduce((a,x)=>a+x.q,0); });
+  return `<h4 style="margin:14px 0 6px">ロット（造型日）ごと：造型 − 検査 − 廃却 ＝ 残り</h4><div class="tw"><table><thead><tr><th>ロット（造型日）</th><th>造型した数</th><th>検査（良品＋不良）</th><th>ショットで廃却</th><th>残り</th></tr></thead><tbody>`+
+    ds.map(d=>{ const o=by[d], rest=o.z-o.k-o.h; return `<tr><td><span class="lot">${lotOf(d)}</span> <span class="sub">${md(d)}(${wd(d)})</span></td><td class="n">${o.z?f0(o.z):'<span class="sub">期間外・記録なし</span>'}</td><td class="n">${f0(o.k)}</td><td class="n ${o.h?"ng":""}">${o.h||""}</td><td class="n"><b class="${o.z&&rest<0?"ng":""}">${o.z?f0(rest):"－"}</b></td></tr>`; }).join("")+`</tbody></table></div><div class="sub">造型した数は、期間内の造型日報から（期間の外の造型日は「期間外」）。マイナスは数の入れまちがいの可能性があります。</div>`; }
 function bindOpen(P0){ P0.querySelectorAll("[data-j]").forEach(b=>b.onclick=()=>{ const [p,d,e,n]=b.dataset.j.split("|"); if(window.__hsJump){ window.__hsJump(p,d,e,n); return; } location.href=P[p].path+"?jump="+encodeURIComponent([d,e,n].join("|")); }); }
 function m4Html(RUNS){ const W=RUNS.filter(r=>r.L.length), all=W.flatMap(r=>r.L), cnt={}; all.forEach(e=>cnt[e.m4]=(cnt[e.m4]||0)+1);
   let h=`<div class="tiles">`+M4K.map(k=>`<div class="tile"><div class="l"><span class="m4b m4-${k}">${k==="その他"?"その他・未分類":k}</span></div><div class="v">${cnt[k]||0} 件</div></div>`).join("")+`</div>`+
@@ -1742,6 +1766,7 @@ if(IN_KANRI) $("hsOv").classList.add("inline");
 })();
 </script>
 
+<!-- ===== 後日の変更の通知：前の日の日報を、翌朝 7:30（毎朝の自動出力）より後に変えたら、変更前→変更後を管理者画面に知らせる ===== -->
 <!-- ===== 後日の変更の通知：前の日の日報を、翌朝 7:30（毎朝の自動出力）より後に変えたら、変更前→変更後を管理者画面に知らせる ===== -->
 <!-- ===== 後日の変更の通知：前の日の日報を、翌朝 7:30（毎朝の自動出力）より後に変えたら、変更前→変更後を管理者画面に知らせる ===== -->
 <!-- ===== 後日の変更の通知：前の日の日報を、翌朝 7:30（毎朝の自動出力）より後に変えたら、変更前→変更後を管理者画面に知らせる ===== -->
