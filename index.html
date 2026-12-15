@@ -523,9 +523,15 @@ let state, sel=0;
 let MASTER=LS.get(APP+":master",{rows:[],at:0});
 function normHin(s){ return String(s||"").replace(/[！-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[\s\-_‐－ー―・.\/]/g,"").toUpperCase(); }
 let MIDX=[];
-function buildIdx(){ MIDX=(MASTER.rows||[]).filter(m=>m.hin).map(m=>Object.assign({},m,{n:normHin(m.hin)})); }
+function buildIdx(){ MIDX=(MASTER.rows||[]).filter(m=>m.hin).map(m=>{ const n=normHin(m.hin); return Object.assign({},m,{n,k:hinKey(n)}); }); }
 buildIdx();
-function mFind(hin){ const n=normHin(hin); return n?MIDX.find(m=>m.n===n)||null:null; }
+// 品番の互換：0のちがい（RD02331B＝RD2331B）・末尾のちがい（-00／-000・-01 などの1〜3文字）は、マスターで1つに決まれば同じ品番とみなす
+function hinKey(n){ return String(n||"").replace(/^RD0+(?=\d)/,"RD"); }
+function mFind(hin){ const n=normHin(hin); if(!n) return null; let m=MIDX.find(x=>x.n===n); if(m) return m;
+  const k=hinKey(n); let c=MIDX.filter(x=>x.k===k); if(c.length===1) return c[0];
+  if(k.length>=6){ c=MIDX.filter(x=>(x.k.startsWith(k)&&x.k.length-k.length<=3)||(x.k.length>=6&&k.startsWith(x.k)&&k.length-x.k.length<=3)); if(c.length===1) return c[0];
+    const k2=k.replace(/0+$/,""); if(k2.length>=6){ c=MIDX.filter(x=>x.k.replace(/0+$/,"")===k2); if(c.length===1) return c[0]; } }
+  return null; }
 function mGroup(m){ if(!m||!m.mold) return m?[m]:[]; const g=MIDX.filter(x=>x.mold===m.mold); return [m].concat(g.filter(x=>x!==m)).slice(0,MAXIT); }
 // 品番の候補：先頭が一致 → 「RD」などの英字のあとが一致（数字だけ打ってもOK）→ 途中が一致 の順
 function suggest(q){ const n=normHin(q); if(n.length<2) return [];
@@ -670,7 +676,9 @@ function renderWorkerSel(){ const r=state.rows[sel]; splitW(r); const pend=!r.wI
   if(v==="__add"){ wAdding=k; $("wNew").value=""; renderWorkerSel(); $("wNew").focus(); return; }
   wAdding=""; r[k]=v; joinW(r); LS.set(APP+":lastW",{w1:r.w1,w2:r.w2}); touchRow(sel); renderWorkerSel(); refreshLight(); }));
 $("wNew").addEventListener("change",()=>{ if(VIEW||!wAdding) return; const v=$("wNew").value.trim(), r=state.rows[sel]; if(v){ rememberWorker(v); r[wAdding]=v; joinW(r); LS.set(APP+":lastW",{w1:r.w1,w2:r.w2}); touchRow(sel); } wAdding=""; renderWorkerSel(); refreshLight(); });
-function renderAll(){ renderHeader(); renderChips(); renderEntry(); renderTable(); renderEvents(); renderWorkers(); renderWaits(); }
+// 品番マスターが変わって、前に「マスターにない」になった品番も、今のマスター（互換あり）で見つかれば登録ありにする（空の欄だけマスターで埋める）
+function reOk(){ if(!state||!MIDX.length) return; (state.rows||[]).forEach(r=>(r&&r.items||[]).forEach(it=>{ if(!it||!it.hin||it.ok||it.test) return; const m=mFind(it.hin); if(!m) return; const f=itemFrom(m); Object.keys(f).forEach(k=>{ if(k!=="hin"&&(it[k]===""||it[k]==null)) it[k]=f[k]; }); it.ok=true; })); }
+function renderAll(){ reOk(); renderHeader(); renderChips(); renderEntry(); renderTable(); renderEvents(); renderWorkers(); renderWaits(); }
 function refreshLight(){ renderChips(); renderTable(); updateMarks(); }
 function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("show"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("show"),2600); }
 function askConfirm(msg,yes,no){ return new Promise(res=>{ const d=$("dlgConfirm"); $("cfMsg").textContent=msg; $("cfYes").textContent=yes||"OK"; $("cfNo").textContent=no||"キャンセル";
