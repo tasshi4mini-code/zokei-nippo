@@ -525,9 +525,20 @@ function normHin(s){ return String(s||"").replace(/[！-～]/g,c=>String.fromCha
 let MIDX=[];
 function buildIdx(){ MIDX=(MASTER.rows||[]).filter(m=>m.hin).map(m=>{ const n=normHin(m.hin); return Object.assign({},m,{n,k:hinKey(n)}); }); }
 buildIdx();
+// 生産管理システムの品番（新しいマスター：RD02331B-000・FP20-0645-FJP01 など）→ 日報の品番（今までのマスター）の対応
+// 管理者パソコンが毎朝送る「生産管理システム_対応表」（検査日報のスプレッドシート _global / sysm）から作る
+var HALIAS=(function(){ try{ return JSON.parse(localStorage.getItem("halias")||"{}")||{}; }catch(e){ return {}; } })();
+(function(){ fetch("/kensa-nippo/config.js",{cache:"no-store"}).then(function(r){ return r.text(); }).then(function(t){ var w={}; new Function("window",t)(w); var c=w.SUNA_CONFIG||{}; if(!c.syncUrl) return;
+  return fetch(c.syncUrl+(c.syncUrl.indexOf("?")>=0?"&":"?")+"action=load&token="+encodeURIComponent(c.token||"")+"&date=_global&equip=sysm",{redirect:"follow"}).then(function(r){ return r.json(); }); }).then(function(j){ if(!j) return;
+  var L=(j.items||[]).filter(function(x){ return x.type==="sysm"&&x.raw; }), b=L.filter(function(x){ return x.ref==="sysm"; })[0]; if(!b) return; var m={};
+  L.forEach(function(x){ if(x.ref!=="sysm"&&x.raw.at===b.raw.at) Object.assign(m,x.raw.m||{}); }); var A={};
+  Object.keys(b.raw.map||{}).forEach(function(app){ var code=b.raw.map[app], s=code&&m[code]; if(!s||!s[0]) return; var n=normHin(s[0]); if(n&&n!==normHin(app)){ [n,hinKey(n)].forEach(function(x){ (A[x]=A[x]||[]).indexOf(app)<0&&A[x].push(app); }); } });
+  HALIAS=A; try{ localStorage.setItem("halias",JSON.stringify(A)); }catch(e){} }).catch(function(){}); })();
 // 品番の互換：0のちがい（RD02331B＝RD2331B）・末尾のちがい（-00／-000・-01 などの1〜3文字）は、マスターで1つに決まれば同じ品番とみなす
 function hinKey(n){ return String(n||"").replace(/^RD0+(?=\d)/,"RD"); }
 function mFind(hin){ const n=normHin(hin); if(!n) return null; let m=MIDX.find(x=>x.n===n); if(m) return m;
+  { let al=HALIAS[n]||HALIAS[hinKey(n)]; if(al){ if(!Array.isArray(al)) al=[al]; const kk=hinKey(n), pre=(a,b)=>{ let i=0; while(i<a.length&&a[i]===b[i]) i++; return i; };   // 生産管理システムの品番 → 日報の品番
+    const c=al.map(h=>MIDX.find(x=>x.n===normHin(h))).filter(Boolean).sort((a,b)=>pre(b.k,kk)-pre(a.k,kk)); if(c.length) return c[0]; } }
   const k=hinKey(n); let c=MIDX.filter(x=>x.k===k); if(c.length===1) return c[0];
   if(k.length>=6){ c=MIDX.filter(x=>(x.k.startsWith(k)&&x.k.length-k.length<=3)||(x.k.length>=6&&k.startsWith(x.k)&&k.length-x.k.length<=3)); if(c.length===1) return c[0];
     const k2=k.replace(/0+$/,""); if(k2.length>=6){ c=MIDX.filter(x=>x.k.replace(/0+$/,"")===k2); if(c.length===1) return c[0]; } }
