@@ -2300,5 +2300,38 @@ try{ if(sessionStorage.getItem("au:did")){ sessionStorage.removeItem("au:did"); 
 window.__auForceSeen=function(at){ ls(LSK,String(at)); };   // 管理者画面で押したときは、その画面は読み直さない
 })();
 </script>
+<style>.hsys small.hsys-o{font-size:.72em;font-weight:normal;color:#78909c;margin-left:2px;white-space:nowrap}</style>
+<script>
+// 正式品番（生産管理システムの品番）を画面に出す … CSV と同じ対応（生産管理システム_対応表）で、日報の品番を正式品番に置きかえ、元の品番を小さく残す
+//   例）RD4075A-010 → RD04075A-011（RD4075A-010）。入力欄・保存する品番はそのまま（表示だけ）
+(function(){
+  var LSK="hsys1", MAP={}, AT=0;
+  try{ var o=JSON.parse(localStorage.getItem(LSK)||"null"); if(o&&o.m){ MAP=o.m; AT=o.at||0; } }catch(e){}
+  var N=function(s){ return String(s||"").normalize("NFKC").toUpperCase().replace(/[^A-Z0-9=]/g,""); };
+  var E=function(s){ return String(s).replace(/[&<>"]/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); };
+  window.hsysOf=function(h){ return MAP[N(h)]||""; };
+  function load(){ if(Date.now()-AT<6*3600e3&&Object.keys(MAP).length) return;
+    fetch("/kensa-nippo/config.js",{cache:"no-store"}).then(function(r){ return r.text(); }).then(function(t){ var w={}; new Function("window",t)(w); var c=w.SUNA_CONFIG||{}; if(!c.syncUrl) return null;
+      return fetch(c.syncUrl+(c.syncUrl.indexOf("?")>=0?"&":"?")+"action=load&token="+encodeURIComponent(c.token||"")+"&date=_global&equip=sysm",{redirect:"follow"}).then(function(r){ return r.json(); }); })
+    .then(function(j){ if(!j) return; var L=(j.items||[]).filter(function(x){ return x.type==="sysm"&&x.raw; }), b=L.filter(function(x){ return x.ref==="sysm"; })[0]; if(!b) return; var m={};
+      L.forEach(function(x){ if(x.ref!=="sysm"&&x.raw.at===b.raw.at) Object.assign(m,x.raw.m||{}); }); var M={};
+      Object.keys(b.raw.map||{}).forEach(function(app){ var code=b.raw.map[app], s=code&&m[code]; if(!s||!s[0]) return; var sys=String(s[0]).trim(); if(sys&&N(sys)!==N(app)) M[N(app)]=sys; });
+      MAP=M; AT=Date.now(); try{ localStorage.setItem(LSK,JSON.stringify({at:AT,m:M})); }catch(e){} run(document.body); }).catch(function(){}); }
+  var SKIP={SCRIPT:1,STYLE:1,TEXTAREA:1,INPUT:1,SELECT:1,OPTION:1,DATALIST:1,TITLE:1,CANVAS:1,SVG:1};
+  var RE=/[A-Za-z0-9０-９Ａ-Ｚａ-ｚ][A-Za-z0-9０-９Ａ-Ｚａ-ｚ\-－=＝]{4,}/g;
+  function fix(tn){ var t=tn.nodeValue; if(!t||t.length<5) return; var p=tn.parentNode; if(!p||SKIP[p.nodeName]) return;
+    if(p.closest&&p.closest(".hsys,[contenteditable],input,textarea,select,.nohsys")) return;
+    var hit=false, out="", last=0; t.replace(RE,function(w,i){ var s=MAP[N(w)]; if(s){ hit=true; out+=E(t.slice(last,i))+'<span class="hsys">'+E(s)+'<small class="hsys-o">（'+E(w)+'）</small></span>'; last=i+w.length; } return w; });
+    if(!hit) return; out+=E(t.slice(last)); var sp=document.createElement("span"); sp.innerHTML=out; var f=document.createDocumentFragment(); while(sp.firstChild) f.appendChild(sp.firstChild); p.replaceChild(f,tn); }
+  function run(root){ if(!root||!Object.keys(MAP).length) return; if(root.nodeType===3){ fix(root); return; } if(root.nodeType!==1||SKIP[root.nodeName]) return;
+    var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null), a=[], n; while((n=w.nextNode())) a.push(n); a.forEach(fix); }
+  var Q=[], T=0; function later(){ if(T) return; T=setTimeout(function(){ T=0; var q=Q; Q=[]; q.forEach(run); },60); }
+  // Excel の「日報」シートの品番も「正式品番（元の品番）」にする
+  function patchSheet(){ try{ if(typeof Sheet==="function"&&Sheet.prototype&&Sheet.prototype.set&&!Sheet.prototype.__hs){ var o=Sheet.prototype.set;
+    Sheet.prototype.set=function(c,r,v,s){ if(this.name==="日報"&&typeof v==="string"&&Object.keys(MAP).length) v=v.replace(RE,function(w){ var x=MAP[N(w)]; return x?x+"（"+w+"）":w; }); return o.call(this,c,r,v,s); }; Sheet.prototype.__hs=1; } }catch(e){} }
+  function start(){ patchSheet(); run(document.body); new MutationObserver(function(ms){ ms.forEach(function(m){ if(m.type==="characterData") Q.push(m.target); else m.addedNodes.forEach(function(x){ Q.push(x); }); }); later(); }).observe(document.body,{childList:true,subtree:true,characterData:true}); load(); }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",start); else start();
+})();
+</script>
 </body>
 </html>
